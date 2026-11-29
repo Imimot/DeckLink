@@ -756,6 +756,20 @@ static inline void CaptureQueue_dispatch_sync(dispatch_queue_t queue, dispatch_b
 			
 			if (displayModeValue == displayMode2.intValue && pixelFormat == CMVideoFormatDescriptionGetCodecType(captureVideoFormatDescription))
 			{
+				// Re-enabling the input restarts format detection, and the driver then reports
+				// the same mode again (field dominance / colorspace bits only). Re-enabling on
+				// those events loops roughly once per frame and drops capture to about half rate,
+				// so only switch when the display mode or pixel format really differs.
+				CMVideoFormatDescriptionRef activeFormatDescription = self.captureActiveVideoFormatDescription;
+				if (activeFormatDescription != NULL)
+				{
+					NSNumber *activeDisplayMode = (__bridge NSNumber *)CMFormatDescriptionGetExtension(activeFormatDescription, DeckLinkFormatDescriptionDisplayModeKey);
+					if (activeDisplayMode.intValue == displayMode2.intValue && CMVideoFormatDescriptionGetCodecType(activeFormatDescription) == CMVideoFormatDescriptionGetCodecType(captureVideoFormatDescription))
+					{
+						break;
+					}
+				}
+
 				NSError *error = nil;
 				if ([self setCaptureActiveVideoFormatDescription:captureVideoFormatDescription error:&error])
 				{
