@@ -168,10 +168,17 @@ static inline void CaptureQueue_dispatch_sync(dispatch_queue_t queue, dispatch_b
 			}
 			
 			HRESULT status = deckLinkInput->PauseStreams();
+			if (status != S_OK && self.captureActive)
+			{
+				// The input is still running in its old mode. Don't cache the new format,
+				// or the next detection event will match it and never retry the switch.
+				error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil];
+				return;
+			}
             if (status == S_OK)
             {
                 // Only enable input if we are already streaming
-                
+
                 status = [self enableVideoInputWithVideoFormatDescription:formatDescription];
                 if (status != S_OK)
                 {
