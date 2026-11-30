@@ -236,6 +236,12 @@ static inline void CaptureQueue_dispatch_sync(dispatch_queue_t queue, dispatch_b
 			}
 			
             HRESULT status = deckLinkInput->PauseStreams();
+			if (status != S_OK && self.captureActive)
+			{
+				// The input still delivers the old format; packets are sized using the cached one.
+				error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil];
+				return;
+			}
             if (status == S_OK)
             {
                 // Only enable input if we are already streaming
@@ -254,6 +260,12 @@ static inline void CaptureQueue_dispatch_sync(dispatch_queue_t queue, dispatch_b
 		else
 		{
 			HRESULT status = deckLinkInput->PauseStreams();
+			if (status != S_OK && self.captureActive)
+			{
+				// Audio is still enabled, so its packets still need the cached format.
+				error = [NSError errorWithDomain:NSOSStatusErrorDomain code:status userInfo:nil];
+				return;
+			}
 			if (status == S_OK)
 			{
 				status = deckLinkInput->DisableAudioInput();
