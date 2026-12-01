@@ -107,6 +107,11 @@ static char DeckLinkPlaybackQueueKey;
     }
 }
 
+- (BOOL)supportsDisplayMode:(BMDDisplayMode)mode pixelFormat:(BMDPixelFormat)pixelFormat flags:(BMDSupportedVideoModeFlags)flags {
+	bool supported = false;
+	return deckLinkOutput->DoesSupportVideoMode(bmdVideoConnectionUnspecified, mode, pixelFormat, bmdNoVideoOutputConversion, flags, NULL, &supported) == S_OK && supported;
+}
+
 - (void)refreshPlaybackFormats {
 	// Video
 	IDeckLinkDisplayModeIterator *displayModeIterator = NULL;
@@ -120,6 +125,7 @@ static char DeckLinkPlaybackQueueKey;
 		};
 		
 		NSMutableArray *formatDescriptions = [NSMutableArray array];
+		NSMutableArray *keyingFormatDescriptions = [NSMutableArray array];
 		
 		IDeckLinkDisplayMode *displayMode = NULL;
 		while (displayModeIterator->Next(&displayMode) == S_OK)
@@ -130,13 +136,17 @@ static char DeckLinkPlaybackQueueKey;
 			{
 				BMDPixelFormat pixelFormat = pixelFormats[index];
 				
-				bool supported = false;
-				if (deckLinkOutput->DoesSupportVideoMode(bmdVideoConnectionUnspecified, displayModeKey, pixelFormat, bmdNoVideoOutputConversion, bmdVideoOutputFlagDefault, NULL, &supported) == S_OK && supported)
+				// Neither implies the other: DeckLink Duo plays BGRA at 1080p50 and above only with the keyer on.
+				BOOL hasAlpha = pixelFormat == bmdFormat10BitYUVA || pixelFormat == kDeckLinkPrimaryRGBPixelFormat;
+				BOOL supported = [self supportsDisplayMode:displayModeKey pixelFormat:pixelFormat flags:bmdSupportedVideoModeDefault];
+				BOOL keyingSupported = hasAlpha && [self supportsDisplayMode:displayModeKey pixelFormat:pixelFormat flags:bmdSupportedVideoModeKeying];
+				if (supported || keyingSupported)
 				{
 					CMVideoFormatDescriptionRef formatDescription = NULL;
 					if(CMVideoFormatDescriptionCreateWithDeckLinkDisplayMode(displayMode, pixelFormat, true, &formatDescription) == noErr)
 					{
-						[formatDescriptions addObject:(__bridge id)formatDescription];
+						if (supported) [formatDescriptions addObject:(__bridge id)formatDescription];
+						if (keyingSupported) [keyingFormatDescriptions addObject:(__bridge id)formatDescription];
 						CFRelease(formatDescription);
 					}
 				}
@@ -146,6 +156,7 @@ static char DeckLinkPlaybackQueueKey;
 		displayModeIterator->Release();
 		
 		self.playbackVideoFormatDescriptions = formatDescriptions;
+		self.playbackKeyingVideoFormatDescriptions = keyingFormatDescriptions;
 		// TODO: get active format description from the device
 	}
 	
@@ -379,7 +390,9 @@ static char DeckLinkPlaybackQueueKey;
     if (!deckLinkOutput || [self hasScheduledPlaybackOnQueue]) return E_ACCESSDENIED;
     NSNumber *mode = nil;
     if (format) {
-        if (![self.playbackVideoFormatDescriptions containsObject:(__bridge id)format]) return E_INVALIDARG;
+        // Whether the format plays with this session's keying mode was checked when it reserved the device.
+        if (![self.playbackVideoFormatDescriptions containsObject:(__bridge id)format] &&
+            ![self.playbackKeyingVideoFormatDescriptions containsObject:(__bridge id)format]) return E_INVALIDARG;
         mode = (__bridge NSNumber *)CMFormatDescriptionGetExtension(format, DeckLinkFormatDescriptionDisplayModeKey);
         if (![mode isKindOfClass:NSNumber.class]) return E_INVALIDARG;
     }

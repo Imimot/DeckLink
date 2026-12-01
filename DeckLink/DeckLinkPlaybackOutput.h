@@ -21,7 +21,8 @@ typedef NSData * (^DeckLinkPlaybackAudioSource)(NSUInteger samples, NSUInteger c
 + (instancetype)new NS_UNAVAILABLE;
 
 /// @param device Device whose output the group will claim.
-/// @param videoFormat One of the device's playbackVideoFormatDescriptions.
+/// @param videoFormat One of the device's playbackVideoFormatDescriptions, or with keying one of
+/// its playbackKeyingVideoFormatDescriptions.
 /// @param audioFormat One of the device's playbackAudioFormatDescriptions, or NULL for video only.
 /// @param keyingMode Keying mode to use, or nil to disable keying.
 /// @param audioSource Audio for this output, or nil for silence. Ignored without an audio format.

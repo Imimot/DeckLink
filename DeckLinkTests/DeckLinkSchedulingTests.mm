@@ -94,6 +94,37 @@ public:
     }
 };
 
+class TestDisplayMode : public IDeckLinkDisplayMode {
+    atomic_int refs = 1; BMDDisplayMode mode;
+public:
+    TestDisplayMode(BMDDisplayMode value) : mode(value) {}
+    virtual ~TestDisplayMode() {}
+    HRESULT QueryInterface(REFIID, LPVOID *value) override { *value = nullptr; return E_NOINTERFACE; }
+    ULONG AddRef() override { return ++refs; }
+    ULONG Release() override { auto n = --refs; if (!n) delete this; return n; }
+    HRESULT GetName(CFStringRef *name) override { *name = (CFStringRef)CFRetain(CFSTR("Test")); return S_OK; }
+    BMDDisplayMode GetDisplayMode() override { return mode; }
+    long GetWidth() override { return 1920; }
+    long GetHeight() override { return 1080; }
+    HRESULT GetFrameRate(BMDTimeValue *duration, BMDTimeScale *scale) override {
+        *duration = 1000; *scale = mode == bmdModeHD1080p30 ? 30000 : 60000; return S_OK;
+    }
+    BMDFieldDominance GetFieldDominance() override { return bmdProgressiveFrame; }
+    BMDDisplayModeFlags GetFlags() override { return bmdDisplayModeColorspaceRec709; }
+};
+class TestDisplayModeIterator : public IDeckLinkDisplayModeIterator {
+    atomic_int refs = 1; std::vector<BMDDisplayMode> modes; size_t next = 0;
+public:
+    TestDisplayModeIterator(std::vector<BMDDisplayMode> values) : modes(values) {}
+    virtual ~TestDisplayModeIterator() {}
+    HRESULT QueryInterface(REFIID, LPVOID *value) override { *value = nullptr; return E_NOINTERFACE; }
+    ULONG AddRef() override { return ++refs; }
+    ULONG Release() override { auto n = --refs; if (!n) delete this; return n; }
+    HRESULT Next(IDeckLinkDisplayMode **mode) override {
+        if (next >= modes.size()) return S_FALSE;
+        *mode = new TestDisplayMode(modes[next++]); return S_OK;
+    }
+};
 class TestOutput : public IDeckLinkOutput, public IDeckLinkMacOutput {
     atomic_uint refs;
 public:
@@ -112,6 +143,8 @@ public:
     HRESULT callbackStatus = S_OK;
     BMDSupportedVideoModeFlags supportFlags = bmdSupportedVideoModeDefault;
     bool keyingModeSupported = true;
+    BOOL (^videoModeSupport)(BMDDisplayMode, BMDPixelFormat, BMDSupportedVideoModeFlags) = nil;
+    std::vector<BMDDisplayMode> displayModes; // Empty means no mode iterator.
     HRESULT scheduleStatus = S_OK, startStatus = S_OK, stopStatus = S_OK, createStatus = S_OK;
     BMDAudioOutputStreamType audioType = bmdAudioOutputStreamContinuous;
     uint32_t audioLimit = 32;
@@ -146,10 +179,15 @@ public:
         *frame = new TestFrame(); return S_OK;
     }
 HRESULT DoesSupportVideoMode ( BMDVideoConnection connection ,  BMDDisplayMode requestedMode,  BMDPixelFormat requestedPixelFormat,  BMDVideoOutputConversionMode conversionMode,  BMDSupportedVideoModeFlags flags,  BMDDisplayMode* actualMode,  bool* supported) override {
-    supportFlags = flags; *supported = keyingModeSupported || !(flags & bmdSupportedVideoModeKeying); return S_OK;
+    supportFlags = flags;
+    if (videoModeSupport) { *supported = videoModeSupport(requestedMode, requestedPixelFormat, flags); return S_OK; }
+    *supported = keyingModeSupported || !(flags & bmdSupportedVideoModeKeying); return S_OK;
 }
 HRESULT GetDisplayMode ( BMDDisplayMode displayMode,  IDeckLinkDisplayMode** resultDisplayMode) override { return E_NOTIMPL; }
-HRESULT GetDisplayModeIterator ( IDeckLinkDisplayModeIterator** iterator) override { return E_NOTIMPL; }
+HRESULT GetDisplayModeIterator ( IDeckLinkDisplayModeIterator** iterator) override {
+    if (displayModes.empty()) return E_NOTIMPL;
+    *iterator = new TestDisplayModeIterator(displayModes); return S_OK;
+}
 HRESULT SetScreenPreviewCallback ( IDeckLinkScreenPreviewCallback* previewCallback) override { return E_NOTIMPL; }
 HRESULT EnableVideoOutput ( BMDDisplayMode displayMode,  BMDVideoOutputFlags flags) override { videoEnabled = true; outputFlags = flags; return S_OK; }
 HRESULT DisableVideoOutput (void) override { ++videoDisableCalls; if (disableVideoStatus != S_OK) return disableVideoStatus; flush(); videoEnabled = false; return S_OK; }
@@ -521,6 +559,38 @@ static void DrainGroup(DeckLinkPlaybackGroup *group, NSArray<DeckLinkDevice *> *
     XCTAssertFalse(driver->videoEnabled); XCTAssertNil(device.scheduledPlaybackSession);
     [self useOutputWithAudio:YES keyer:@"None"]; [self start];
     XCTAssertEqual(driver->supportFlags, bmdSupportedVideoModeDefault);
+}
+// DeckLink Duo plays BGRA above 1080p30 only with the keyer on.
+- (void)testFormatsPlayableOnlyWithTheKeyerAreListedForKeying {
+    driver->displayModes = { bmdModeHD1080p30, bmdModeHD1080p6000 };
+    driver->videoModeSupport = ^BOOL(BMDDisplayMode mode, BMDPixelFormat format, BMDSupportedVideoModeFlags flags) {
+        BOOL keying = flags & bmdSupportedVideoModeKeying;
+        if (format == bmdFormat8BitYUV) return YES; // Never keyed, whatever the driver says.
+        return format == bmdFormat8BitBGRA && (keying || mode == bmdModeHD1080p30);
+    };
+    [device performPlaybackSync:^{ [self->device refreshPlaybackFormats]; }];
+    NSArray *(^names)(NSArray *) = ^(NSArray *formats) {
+        NSMutableArray *result = [NSMutableArray array];
+        for (id format in formats) {
+            CMFormatDescriptionRef description = (__bridge CMFormatDescriptionRef)format;
+            NSNumber *mode = (__bridge NSNumber *)CMFormatDescriptionGetExtension(description, DeckLinkFormatDescriptionDisplayModeKey);
+            [result addObject:@[mode, @(CMFormatDescriptionGetMediaSubType(description))]];
+        }
+        return result;
+    };
+    NSArray *expected = @[@[@(bmdModeHD1080p30), @(bmdFormat8BitYUV)], @[@(bmdModeHD1080p30), @(bmdFormat8BitBGRA)],
+                          @[@(bmdModeHD1080p6000), @(bmdFormat8BitYUV)]];
+    XCTAssertEqualObjects(names(device.playbackVideoFormatDescriptions), expected);
+    expected = @[@[@(bmdModeHD1080p30), @(bmdFormat8BitBGRA)], @[@(bmdModeHD1080p6000), @(bmdFormat8BitBGRA)]];
+    XCTAssertEqualObjects(names(device.playbackKeyingVideoFormatDescriptions), expected);
+
+    CMVideoFormatDescriptionRef keyed = (__bridge CMVideoFormatDescriptionRef)device.playbackKeyingVideoFormatDescriptions.lastObject;
+    [device performPlaybackSync:^{
+        XCTAssertEqual([self->device validateVideoFormatOnQueue:keyed keyingMode:@"External"], S_OK);
+        XCTAssertNotEqual([self->device validateVideoFormatOnQueue:keyed keyingMode:@"None"], S_OK);
+        XCTAssertEqual([self->device setVideoFormatOnPlaybackQueue:keyed], S_OK);
+        XCTAssertEqual([self->device setVideoFormatOnPlaybackQueue:NULL], S_OK);
+    }];
 }
 - (void)testSecondGroupCannotReconfigureAnOwnedDevice {
     [self open];

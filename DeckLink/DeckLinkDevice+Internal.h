@@ -115,6 +115,7 @@ struct DeckLinkPlaybackClock {
 
 // Replaced on profile activation; atomic access publishes immutable lists.
 @property (atomic, copy) NSArray *playbackVideoFormatDescriptions;
+@property (atomic, copy) NSArray *playbackKeyingVideoFormatDescriptions;
 @property (atomic, strong) __attribute__((NSObject)) CMVideoFormatDescriptionRef playbackActiveVideoFormatDescription;
 
 @property (atomic, copy) NSArray *playbackAudioFormatDescriptions;

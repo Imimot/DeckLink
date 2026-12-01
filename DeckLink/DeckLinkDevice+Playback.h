@@ -10,6 +10,9 @@ typedef void (^DeckLinkPlaybackCompletion)(BOOL success, NSError *error);
 
 /// Thread-safe, nonblocking getters; returned arrays are immutable and replaced on profile activation.
 @property (atomic, copy, readonly) NSArray *playbackVideoFormatDescriptions;
+/// Formats with alpha the device plays with the keyer on. Some are missing from
+/// playbackVideoFormatDescriptions, as a device may play them only when keying, and vice versa.
+@property (atomic, copy, readonly) NSArray *playbackKeyingVideoFormatDescriptions;
 @property (atomic, copy, readonly) NSArray *playbackAudioFormatDescriptions;
 @property (atomic, copy, readonly) NSArray *playbackKeyingModes;
 

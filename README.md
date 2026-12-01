@@ -57,7 +57,7 @@ The result is `Build/Release/DeckLink.framework`. Link and embed it in the appli
 
 All playback goes through `DeckLinkPlaybackGroup`. A group with one output is an ordinary independent output. A group with two or more outputs plays out synchronized on sub-devices of one physical card. The lifecycle and submission are the same in both cases:
 
-1. Describe each output with a `DeckLinkPlaybackOutput`. It takes a device, formats from the device's `playbackVideoFormatDescriptions` and `playbackAudioFormatDescriptions`, a keying mode, and an audio source. The frame duration is the video format's own DeckLink frame rate.
+1. Describe each output with a `DeckLinkPlaybackOutput`. It takes a device, formats from the device's `playbackVideoFormatDescriptions` (with keying, `playbackKeyingVideoFormatDescriptions`) and `playbackAudioFormatDescriptions`, a keying mode, and an audio source. The frame duration is the video format's own DeckLink frame rate.
 2. Create the group from the outputs, then set its `errorHandler` and, optionally, its `stateHandler`.
 3. Open the group. After opening succeeds, submit one rendered pixel buffer per output for each render pass.
 4. Keep supplying video and audio while the output timeline advances. Pause, seek, and switch media inside the audio source.
